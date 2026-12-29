@@ -55,3 +55,92 @@ test("rejects malformed input", () => {
   expect(() => bulk("missing,source\nx,y", "Original")).toThrow();
   expect(() => bulk("url,source\nx,y,z", "Original")).toThrow();
 });
+
+import { audit, metaParameters, previewMeta, campaignName } from "./utm";
+test("rejects ambiguous UTM input before normalization in bulk mode", () => {
+  const rows = bulk(
+    "url,medium,campaign\nhttps://shop.example/?utm_source=meta&UTM_SOURCE=google,cpc,launch",
+    "Original",
+  );
+  expect(rows[0].error).toContain("Duplicate utm_source");
+  expect(rows[0].campaign_url).toBe("");
+  expect(() => bulk("url,source,utm_source\nx,a,b", "Original")).toThrow(
+    /duplicate/i,
+  );
+  expect(() => bulk("url,utm_sorce\nx,a", "Original")).toThrow(/utm_source/);
+});
+test("audits malformed encoding, unknown keys, and transposed names", () => {
+  const url =
+    "https://example.org/?utm_source=google&utm_campaign=hello&utm_medium=cpc";
+  expect(inspect(url + "&utm_sorce=foo").issues.join()).toContain("utm_source");
+  expect(inspect(url + "&utm_medimu=foo").issues.join()).toContain(
+    "utm_medium",
+  );
+  expect(audit(url + "&utm_custom=hello").warnings.join()).toContain(
+    "utm_custom",
+  );
+  expect(audit(url + "&utm_content=%FF").issues.join()).toContain("encoding");
+  expect(audit(url + "&utm_term=spring_sale-test").warnings.join()).toContain(
+    "separator",
+  );
+  expect(inspect(url + "&utm_source_platform=foo").issues).toEqual([]);
+});
+test("generates Meta templates with unencoded macros and fictional examples", () => {
+  const params = metaParameters();
+  expect(params).toContain("utm_source={{site_source_name}}");
+  expect(params).toContain("utm_campaign={{campaign.name}}");
+  expect(previewMeta("https://example.org/?" + params)).toContain(
+    "utm_source=ig",
+  );
+});
+test("formats configurable campaign names and catches missing fields", () => {
+  expect(
+    campaignName("{country}_{product}-{date}", {
+      country: "PH",
+      product: "gift box",
+      date: "20270101",
+    }),
+  ).toBe("PH_gift_box-20270101");
+  expect(() => campaignName("{country}_{brand}", { country: "PH" })).toThrow(
+    /brand/,
+  );
+});
+import { templateFile } from "./workflows";
+test("rejects malformed macros without mutating macro names during formatting", () => {
+  expect(() => metaParameters({ campaign: "{{ad.copy}}" })).toThrow(
+    "Unsupported Meta",
+  );
+  expect(metaParameters(undefined, "kebab-case")).toContain(
+    "{{site_source_name}}",
+  );
+  expect(metaParameters(undefined, "kebab-case")).toContain(
+    "utm_medium=paid-social",
+  );
+});
+test("imports valid JSON templates and rejects duplicate names and invalid fields", () => {
+  const valid = {
+    name: "Demo",
+    style: "Original",
+    form: {
+      url: "https://example.org",
+      ...fields,
+      term: "",
+      content: "",
+      id: "",
+    },
+  };
+  const data = JSON.stringify([valid]);
+  expect(templateFile(data, [])).toEqual([valid]);
+  expect(() => templateFile(data, templateFile(data, []))).toThrow("Duplicate");
+  expect(() =>
+    templateFile(
+      JSON.stringify([
+        { ...valid, form: { ...valid.form, url: "javascript:alert(1)" } },
+      ]),
+      [],
+    ),
+  ).toThrow("HTTP");
+  expect(() =>
+    templateFile(JSON.stringify([{ ...valid, form: {} }]), []),
+  ).toThrow("form fields");
+});

@@ -1,0 +1,19 @@
+{
+  "name": "@neilangelomartinez/utmkit",
+  "version": "2.0.0",
+  "description": "Build and audit UTM links, campaign names and Meta tracking templates.",
+  "type": "module",
+  "license": "MIT",
+  "author": "Neil Martinez",
+  "repository": {"type":"git","url":"git+https://github.com/neilangelomartinez/utmkit.git","directory":"sdk"},
+  "homepage": "https://neilangelomartinez.github.io/utmkit/",
+  "publishConfig": {"access":"public"},
+  "files": ["lib", "LICENSE"],
+  "main": "./lib/utm.js",
+  "types": "./lib/utm.d.ts",
+  "exports": { ".": { "types": "./lib/utm.d.ts", "import": "./lib/utm.js" } },
+  "scripts": {
+    "build": "tsc ../src/utm.ts --declaration --outDir lib --target es2022 --module esnext --moduleResolution bundler --strict --skipLibCheck",
+    "prepack": "npm run build && node smoke.mjs"
+  }
+}

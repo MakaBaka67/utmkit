@@ -593,3 +593,69 @@ dialog input:not([type="checkbox"]) {
     transition: none !important;
   }
 }
+
+.macro {
+  color: var(--accent);
+  background: var(--tint);
+  border-color: var(--stroke);
+  min-height: 36px;
+}
+.compare .mono {
+  padding: 6px 0 12px;
+  user-select: all;
+}
+.exchange input[hidden] {
+  display: none;
+}
+.exchange .actions {
+  flex-wrap: wrap;
+}
+.exchange p:not(:empty) {
+  margin-top: 12px;
+  overflow-wrap: anywhere;
+}
+.naming .fields,
+.naming .stack,
+form.stack .fields {
+  margin-top: 0;
+}
+.naming label,
+.panel p,
+.panel article {
+  overflow-wrap: anywhere;
+}
+.naming,
+.compare {
+  background: var(--field);
+  padding: 13px 15px;
+  border-radius: 10px;
+}
+.naming summary,
+.compare summary {
+  color: var(--ink);
+}
+@media (max-width: 420px) {
+  .macro {
+    padding: 0 8px;
+    font-size: 12px;
+  }
+  .preview .actions {
+    flex-wrap: wrap;
+  }
+  .bar {
+    row-gap: 12px;
+  }
+  .exchange .actions button {
+    flex: 1;
+  }
+}
+.patterns {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.patterns select {
+  max-width: 100%;
+  min-width: 0;
+  flex: 1 1 140px;
+}

@@ -1,3 +1,4 @@
+import { t as tr, useLanguage } from "./i18n";
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -21,12 +22,20 @@ import {
   Sun,
   Trash2,
   TriangleAlert,
-  Upload,
   X,
 } from "lucide-react";
 import QR from "qrcode";
 import { build, inspect, keys, required, type Style, type Key } from "./utm";
-import { bulk, sample, csv } from "./bulk";
+import { csv } from "./bulk";
+import Guide from "./Guide";
+import {
+  Naming,
+  NameStyle,
+  Batch,
+  TemplateExchange,
+  download,
+} from "./workflows";
+import { audit, metaParameters, metaFields, previewMeta } from "./utm";
 import "@fontsource-variable/inter";
 import "@fontsource-variable/jetbrains-mono";
 import "./styles.css";
@@ -93,110 +102,8 @@ function write(key: string, value: unknown) {
     return false;
   }
 }
-function download(data: string, name: string) {
-  const a = document.createElement("a");
-  a.href = data.startsWith("data:image/png;")
-    ? data
-    : URL.createObjectURL(new Blob([data], { type: "text/csv;charset=utf-8" }));
-  a.download = name;
-  a.click();
-  if (a.href.startsWith("blob:"))
-    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-}
-function NameStyle({
-  value,
-  change,
-}: {
-  value: Style;
-  change: (s: Style) => void;
-}) {
-  return (
-    <label className="inline">
-      Naming
-      <select value={value} onChange={(e) => change(e.target.value as Style)}>
-        {["Original", "snake_case", "kebab-case"].map((v) => (
-          <option key={v}>{v}</option>
-        ))}
-      </select>
-    </label>
-  );
-}
-function Batch() {
-  const [raw, setRaw] = useState(""),
-    [name, setName] = useState(""),
-    [style, setStyle] = useState<Style>("Original"),
-    [error, setError] = useState("");
-  let rows: ReturnType<typeof bulk> = [];
-  let issue = error;
-  try {
-    if (raw) rows = bulk(raw, style);
-  } catch (e) {
-    issue = (e as Error).message;
-  }
-  return (
-    <section className="panel stack">
-      <div className="bar">
-        <h2>Import a CSV</h2>
-        <button onClick={() => download(sample, "utmkit-template.csv")}>
-          <Download />
-          Sample CSV
-        </button>
-      </div>
-      <p>
-        Use the sample columns. Include a destination URL, source, medium and
-        campaign for each row. Maximum 5,000 rows or 2 MB.
-      </p>
-      <label className="upload">
-        <Upload />
-        {name || "Choose a CSV file"}
-        <input
-          type="file"
-          accept=".csv,text/csv"
-          onChange={async (e) => {
-            const file = e.target.files?.[0];
-            if (!file) return;
-            setRaw("");
-            setName(file.name);
-            setError("");
-            if (file.size > 2000000 || !file.size)
-              return setError("Choose a nonempty file under 2 MB.");
-            try {
-              setRaw(await file.text());
-            } catch {
-              setError("Could not open this CSV.");
-            }
-          }}
-        />
-      </label>
-      {issue && <p role="alert">{issue}</p>}
-      <div className="bar">
-        <NameStyle value={style} change={setStyle} />
-        <button
-          className="primary"
-          disabled={!rows.length}
-          onClick={() => download(csv(rows), "utmkit-results.csv")}
-        >
-          <Download />
-          Export results
-        </button>
-      </div>
-      {!!rows.length && (
-        <>
-          <p role="status">
-            {rows.filter((r) => !r.error).length} of {rows.length} links ready.
-            Previewing the first {Math.min(10, rows.length)} rows.
-          </p>
-          {rows.slice(0, 10).map((row) => (
-            <div className="mono" key={row.row}>
-              {row.row} · {row.error || row.campaign_url}
-            </div>
-          ))}
-        </>
-      )}
-    </section>
-  );
-}
 function App() {
+  useLanguage();
   const [page, setPage] = useState(0),
     [form, setForm] = useState<Form>(demo),
     [style, setStyle] = useState<Style>("Original");
@@ -221,9 +128,9 @@ function App() {
     if (!write(key, value))
       say("Browser storage unavailable. Changes are temporary.");
   }
-  const validation = inspect(check),
-    destination = inspect(form.url);
-  const warnings = destination.issues.filter(
+  const validation = audit(check),
+    destination = audit(form.url);
+  const warnings = [...destination.issues, ...destination.warnings].filter(
     (issue) => !issue.startsWith("Missing"),
   );
   let output = "",
@@ -233,10 +140,13 @@ function App() {
   } catch (e) {
     problem = (e as Error).message;
   }
+  const dynamic = keys.some((k) => form[k].includes("{{"));
+  const parameters = output && dynamic ? metaParameters(form, style) : "";
+  const example = output && dynamic ? previewMeta(output) : "";
   useEffect(() => {
     let active = true;
     setQr("");
-    if (output)
+    if (output && !dynamic)
       QR.toDataURL(output, { width: 600, margin: 4, errorCorrectionLevel: "M" })
         .then((data) => {
           if (active) setQr(data);
@@ -247,18 +157,18 @@ function App() {
     return () => {
       active = false;
     };
-  }, [output]);
+  }, [output, dynamic]);
   function log(url: string) {
     if (!remember) return;
     const next = [url, ...records.filter((x) => x !== url)].slice(0, 50);
     setRecords(next);
     save("history", next);
   }
-  async function copy(url: string) {
+  async function copy(url: string, paramsOnly = false) {
     try {
       await navigator.clipboard.writeText(url);
-      say("Link copied");
-      log(url);
+      say(paramsOnly ? "Parameters copied" : "Link copied");
+      if (!paramsOnly) log(url);
     } catch {
       say("Select and copy the URL manually.");
     }
@@ -273,11 +183,13 @@ function App() {
   function field(key: Key) {
     return (
       <label key={key}>
-        {key === "campaign"
-          ? "Campaign name"
-          : key === "id"
-            ? "Campaign ID"
-            : key[0].toUpperCase() + key.slice(1)}
+        {tr(
+          key === "campaign"
+            ? tr("Campaign name")
+            : key === "id"
+              ? "Campaign ID"
+              : key[0].toUpperCase() + key.slice(1),
+        )}
         {required.includes(key) && <span className="required"> *</span>}
         <input
           required={required.includes(key)}
@@ -298,7 +210,7 @@ function App() {
             <img src="./mark.svg" alt="" width={34} height={34} />
             UTMKit
           </a>
-          <nav aria-label="Tools">
+          <nav aria-label={tr("Tools")}>
             {pages.map((p, i) => {
               const Icon = icons[i];
               return (
@@ -308,14 +220,14 @@ function App() {
                   onClick={() => setPage(i)}
                 >
                   <Icon />
-                  {p}
+                  {tr(p)}
                 </button>
               );
             })}
           </nav>
           <div className="actions">
             <button
-              aria-label={dark ? "Light mode" : "Dark mode"}
+              aria-label={dark ? tr("Light mode") : tr("Dark mode")}
               onClick={() => {
                 setDark(!dark);
                 save("dark", !dark);
@@ -333,11 +245,12 @@ function App() {
           </div>
         </div>
       </header>
+      <Guide />
       <main className="shell">
         <div className="heading bar">
           <div>
-            <h1>{titles[page]}</h1>
-            <p>{captions[page]}</p>
+            <h1>{tr(titles[page])}</h1>
+            <p>{tr(captions[page])}</p>
           </div>
           {page === 0 && (
             <div className="actions">
@@ -349,11 +262,11 @@ function App() {
                 }}
               >
                 <RotateCcw />
-                Clear
+                {tr("Clear")}
               </button>
               <button onClick={() => dialog.current?.showModal()}>
                 <Bookmark />
-                Templates
+                {tr("Templates")}
                 <ChevronDown />
               </button>
             </div>
@@ -363,7 +276,8 @@ function App() {
           <div className="layout">
             <section className="panel stack">
               <label>
-                Destination URL<span className="required"> *</span>
+                {tr("Destination URL")}
+                <span className="required"> *</span>
                 <div className="address">
                   <Link2 />
                   <input
@@ -378,15 +292,30 @@ function App() {
               {destination.base &&
                 Object.keys(destination.fields).length > 0 && (
                   <p className="hint">
-                    The form replaces existing campaign tags.{" "}
-                    <button onClick={() => load(form.url)}>Import tags</button>
+                    {tr("The form replaces existing campaign tags.")}{" "}
+                    <button onClick={() => load(form.url)}>
+                      {warnings.some((x) => x.startsWith("Duplicate "))
+                        ? "Import first values"
+                        : tr("Import tags")}
+                    </button>
                   </p>
                 )}
               {destination.base && warnings.length > 0 && (
                 <p role="alert">{warnings.join(" · ")}</p>
               )}
               <div>
-                <h2 className="small">Channel presets</h2>
+                <div className="bar">
+                  <h2 className="small">{tr("Channel presets")}</h2>
+                  <button
+                    className="macro"
+                    onClick={() => {
+                      setForm({ ...blank, url: form.url, ...metaFields });
+                      setStyle("Original");
+                    }}
+                  >
+                    Meta dynamic
+                  </button>
+                </div>
                 <div className="chips">
                   {presets.map(([label, source, medium], i) => (
                     <button
@@ -394,7 +323,13 @@ function App() {
                         form.source === source && form.medium === medium
                       }
                       key={label}
-                      onClick={() => setForm({ ...form, source, medium })}
+                      onClick={() =>
+                        setForm({
+                          ...(dynamic ? { ...blank, url: form.url } : form),
+                          source,
+                          medium,
+                        })
+                      }
                     >
                       {i === 3 ? (
                         <Mail />
@@ -409,7 +344,7 @@ function App() {
                 </div>
               </div>
               <div className="bar divider">
-                <h2>Campaign details</h2>
+                <h2>{tr("Campaign details")}</h2>
                 <NameStyle value={style} change={setStyle} />
               </div>
               <div className="fields">
@@ -419,20 +354,23 @@ function App() {
                 {field("content")}
                 {field("term")}
               </div>
+              <Naming apply={(campaign) => setForm({ ...form, campaign })} />
               <details>
-                <summary>Campaign ID (optional)</summary>
+                <summary>{tr("Campaign ID (optional)")}</summary>
                 {field("id")}
               </details>
             </section>
             <aside className="stack">
               <section className="panel preview stack">
                 <div className="bar">
-                  <h2>Link preview</h2>
+                  <h2>
+                    {dynamic ? tr("Meta URL parameters") : tr("Link preview")}
+                  </h2>
                   <span className="pill">
                     {output ? (
                       <>
                         <CheckCircle2 />
-                        Ready
+                        {tr("Ready")}
                       </>
                     ) : (
                       "Incomplete"
@@ -440,7 +378,9 @@ function App() {
                   </span>
                 </div>
                 <div className="code mono" aria-live="polite">
-                  {output ? (
+                  {output && dynamic ? (
+                    parameters
+                  ) : output ? (
                     <>
                       {output.split("?")[0]}?<wbr />
                       {output
@@ -460,16 +400,19 @@ function App() {
                   )}
                 </div>
                 <div className="bar meta">
-                  <span>{output.length} characters</span>
+                  <span>
+                    {(output && dynamic ? parameters : output).length}{" "}
+                    {tr("characters")}
+                  </span>
                   <button
                     className="quiet"
                     disabled={!output}
                     onClick={() => {
-                      setCheck(output);
+                      setCheck(example || output);
                       setPage(1);
                     }}
                   >
-                    Validate
+                    {tr("Validate")}
                     <ArrowUpRight />
                   </button>
                 </div>
@@ -477,58 +420,94 @@ function App() {
                   <button
                     className="primary grow"
                     disabled={!output}
-                    onClick={() => copy(output)}
+                    onClick={() =>
+                      dynamic ? copy(parameters, true) : copy(output)
+                    }
                   >
                     <Copy />
-                    Copy URL
+                    {dynamic ? tr("Copy parameters") : tr("Copy URL")}
                   </button>
                   <button
                     disabled={!output}
                     onClick={() => {
                       download(
-                        csv([{ campaign_url: output }]),
+                        csv(
+                          dynamic
+                            ? [{ parameters, preview: example }]
+                            : [{ campaign_url: output }],
+                        ),
                         "utmkit-link.csv",
                       );
-                      log(output);
+                      if (!dynamic) log(output);
                     }}
                   >
                     <Download />
                     CSV
                   </button>
                 </div>
+                {output && (
+                  <details className="compare">
+                    <summary>{tr("Compare links")}</summary>
+                    <p>{tr("Original destination")}</p>
+                    <div className="mono">{form.url}</div>
+                    <p>
+                      {dynamic
+                        ? tr("Example after substitution")
+                        : tr("Tagged URL")}
+                    </p>
+                    <div className="mono">{example || output}</div>
+                  </details>
+                )}
               </section>
-              <section className="panel qr">
-                <div className="qrbox">
-                  {ready ? (
-                    <img src={qr} alt="QR code for the generated URL" />
-                  ) : (
-                    <QrCode />
-                  )}
-                </div>
-                <div>
-                  <h2>QR code</h2>
+              {dynamic ? (
+                <section className="panel stack">
+                  <h2>{tr("Example click")}</h2>
                   <p>
-                    {qr === "failed"
-                      ? "Link too long for a QR code."
-                      : "Scan to open on mobile."}
+                    {tr(
+                      "Paste the parameters into Meta Ads Manager’s URL parameters field. Use your untagged destination for the website URL.",
+                    )}
                   </p>
-                  <button
-                    disabled={!ready}
-                    onClick={() => {
-                      download(qr, "utmkit-qr.png");
-                      log(output);
-                    }}
-                  >
-                    <Download />
-                    Download PNG
-                  </button>
-                </div>
-              </section>
+                  {example && <div className="mono">{example}</div>}
+                  <p>
+                    {tr(
+                      "Fictional data only. Validate checks this example. Select another preset to reset dynamic fields.",
+                    )}
+                  </p>
+                </section>
+              ) : (
+                <section className="panel qr">
+                  <div className="qrbox">
+                    {ready ? (
+                      <img src={qr} alt={tr("QR code for the generated URL")} />
+                    ) : (
+                      <QrCode />
+                    )}
+                  </div>
+                  <div>
+                    <h2>QR code</h2>
+                    <p>
+                      {qr === "failed"
+                        ? tr("Link too long for a QR code.")
+                        : tr("Scan to open on mobile.")}
+                    </p>
+                    <button
+                      disabled={!ready}
+                      onClick={() => {
+                        download(qr, "utmkit-qr.png");
+                        if (!dynamic) log(output);
+                      }}
+                    >
+                      <Download />
+                      {tr("Download PNG")}
+                    </button>
+                  </div>
+                </section>
+              )}
               <p className="privacy">
                 <LockKeyhole />
-                Links stay in this browser.{" "}
+                {tr("Links stay in this browser.")}{" "}
                 <button className="quiet" onClick={() => setPage(3)}>
-                  Manage history
+                  {tr("Manage history")}
                 </button>
               </p>
             </aside>
@@ -537,10 +516,10 @@ function App() {
         {page === 1 && (
           <section className="panel stack">
             <label>
-              Campaign URL
+              {tr("Campaign URL")}
               <textarea
                 rows={4}
-                placeholder="Paste a link with UTM parameters"
+                placeholder={tr("Paste a link with UTM parameters")}
                 value={check}
                 onChange={(e) => setCheck(e.target.value)}
               />
@@ -548,11 +527,11 @@ function App() {
             {check && (
               <>
                 <h2 role="status">
-                  {validation.issues.length
-                    ? "Review these issues"
-                    : "All required tags are present"}
+                  {validation.issues.length || validation.warnings.length
+                    ? tr("Review these issues")
+                    : tr("All required tags are present")}
                 </h2>
-                {validation.issues.map((v, i) => (
+                {[...validation.issues, ...validation.warnings].map((v, i) => (
                   <p className="line" key={i}>
                     <TriangleAlert />
                     {v}
@@ -568,11 +547,12 @@ function App() {
                   disabled={!validation.base}
                   onClick={() => load(check)}
                 >
-                  Edit in builder
+                  {tr("Edit in builder")}
                 </button>
                 <p>
-                  When a standard campaign tag repeats, the builder uses its
-                  first value.
+                  {tr(
+                    "When a standard campaign tag repeats, the builder uses its first value.",
+                  )}
                 </p>
               </>
             )}
@@ -591,33 +571,33 @@ function App() {
                     save("remember", !remember);
                   }}
                 />
-                Remember links
+                {tr("Remember links")}
               </label>
               <button
                 disabled={!records.length}
                 onClick={() => {
-                  if (confirm("Clear all saved link history?")) {
+                  if (confirm(tr("Clear all saved link history?"))) {
                     setRecords([]);
                     save("history", []);
                   }
                 }}
               >
                 <Trash2 />
-                Clear all
+                {tr("Clear all")}
               </button>
             </div>
-            {!records.length && <p>No links saved yet.</p>}
+            {!records.length && <p>{tr("No links saved yet.")}</p>}
             {records.map((url) => (
               <div className="bar divider" key={url}>
                 <span className="mono grow">{url}</span>
                 <div className="actions">
-                  <button onClick={() => load(url)}>Edit</button>
+                  <button onClick={() => load(url)}>{tr("Edit")}</button>
                   <button onClick={() => copy(url)}>
                     <Copy />
-                    Copy
+                    {tr("Copy")}
                   </button>
                   <button
-                    aria-label="Remove link"
+                    aria-label={tr("Remove link")}
                     onClick={() => {
                       const next = records.filter((v) => v !== url);
                       setRecords(next);
@@ -635,14 +615,18 @@ function App() {
       <dialog ref={dialog} aria-labelledby="templates">
         <div className="stack">
           <div className="bar">
-            <h2 id="templates">Templates</h2>
-            <button aria-label="Close" onClick={() => dialog.current?.close()}>
+            <h2 id="templates">{tr("Templates")}</h2>
+            <button
+              aria-label={tr("Close")}
+              onClick={() => dialog.current?.close()}
+            >
               <X />
             </button>
           </div>
           <p>
-            Save the current form on this browser, including the destination
-            URL.
+            {tr(
+              "Save the current form on this browser, including the destination URL.",
+            )}
           </p>
           <form
             className="actions"
@@ -655,8 +639,8 @@ function App() {
             }}
           >
             <input
-              aria-label="Template name"
-              placeholder="Template name"
+              aria-label={tr("Template name")}
+              placeholder={tr("Template name")}
               maxLength={64}
               value={name}
               onChange={(e) => setName(e.target.value)}
@@ -668,9 +652,16 @@ function App() {
               }
             >
               <Plus />
-              Save
+              {tr("Save")}
             </button>
           </form>
+          <TemplateExchange
+            templates={templates}
+            update={(next) => {
+              setTemplates(next);
+              save("templates", next);
+            }}
+          />
           {templates.map((t) => (
             <div className="bar" key={t.name}>
               <button

@@ -4,6 +4,19 @@
 
 UTMKit helps marketers create, check and share campaign links. It runs in a browser with no sign-in or application backend.
 
+![UTMKit builder with link comparison and QR preview](docs/preview.png)
+
+## Try a workflow
+
+- Open **Campaign naming** to save a pattern such as `{region}_{product}`. Use **Compare links** to review the original and final destinations.
+- Pick **Meta dynamic** for a copyable parameter string. The resolved preview uses fictional values. Paste the original parameters into the platform.
+- Try `https://example.org/?utm_sorce=email&utm_medium=email&utm_campaign=launch` in **Validate**. Review the suggested spelling, unexpected keys, spacing, mixed separators and possible double encoding.
+- Edit flagged CSV rows in place. Duplicate standard tags block generation until resolved. Transfer templates between browsers using JSON export and import. Only import files you trust.
+
+Select **Quick tour** for a walkthrough or **Filipino** for translated controls and instructions. Some technical messages and exported fields stay in English.
+
+[Release history](CHANGELOG.md) · [Roadmap](ROADMAP.md) · [Contribute](CONTRIBUTING.md) · [Security](SECURITY.md)
+
 ## Make a link
 
 1. Replace the sample destination with a full HTTP or HTTPS URL. If the URL already has campaign tags, choose **Import tags** to load them into the form. Otherwise the form replaces those six standard tags.
@@ -36,6 +49,8 @@ npm run preview
 Open the URL printed by Vite under `/utmkit/`. The production website is in `dist/`. Adjust `base` in `vite.config.ts` and the favicon path if deploying under a different path.
 
 ## Reuse the library
+
+Install the [versioned SDK from GitHub Releases](sdk/README.md) or run `npm run test:sdk` to check a local build. For browser tests, start `npm run preview -- --host 127.0.0.1 --port 5249` and run `npm run test:browser` with Chrome installed.
 
 The standalone [TypeScript helpers](src/utm.ts) have no third-party dependencies. Build to produce ESM and declarations in `lib/`, then import them locally.
 

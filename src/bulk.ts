@@ -1,38 +1,77 @@
 import Papa from "papaparse";
-import { build, inspect, keys, type Style } from "./utm";
+import {
+  build,
+  audit,
+  keys,
+  suggestKey,
+  type Style,
+  type Campaign,
+} from "./utm";
 export const sample =
-  "url,utm_source,utm_medium,utm_campaign,utm_content,utm_term,utm_id\nhttps://example.org/shop,google,cpc,spring_launch,banner,shoes,\n";
-export function bulk(raw: string, style: Style) {
-  const data = Papa.parse<Record<string, string>>(raw, {
-    header: true,
+  "url,utm_source,utm_medium,utm_campaign,utm_content,utm_term,utm_id\nhttps://example.org/shop,google,cpc,spring_launch,banner,shoes,123\n";
+export type SourceRow = { url: string } & Campaign;
+export function parseBatch(raw: string): SourceRow[] {
+  const data = Papa.parse<string[]>(raw, {
     skipEmptyLines: "greedy",
-    transformHeader: (h) => h.trim().toLowerCase(),
+    delimiter: ",",
   });
-  const headers = data.meta.fields ?? [];
-  if (data.errors.length || Object.keys(data.meta.renamedHeaders ?? {}).length)
+  const [first = [], ...rows] = data.data;
+  const headers = first.map((h) => h.trim().toLowerCase().replace(/^utm_/, ""));
+  if (
+    data.errors.length ||
+    new Set(headers).size !== headers.length ||
+    rows.some((row) => row.length !== headers.length)
+  )
     throw new Error(
       "Check for duplicate headers, missing columns or broken CSV quoting.",
     );
-  if (!headers.includes("url") || !data.data.length)
+  if (!headers.includes("url") || !rows.length)
     throw new Error("Include a url column and at least one data row.");
-  if (data.data.length > 5000)
+  if (rows.length > 5000)
     throw new Error("Choose a file with at most 5,000 rows.");
-  return data.data.map((row, i) => {
-    const item = { row: i + 1, url: row.url, campaign_url: "", error: "" };
-    try {
-      const fields = Object.fromEntries(
-        keys
-          .filter((k) => row["utm_" + k] !== undefined || row[k] !== undefined)
-          .map((k) => [k, row["utm_" + k] ?? row[k]]),
+  for (const header of headers)
+    if (header !== "url" && !keys.some((k) => k === header)) {
+      const suggestion = suggestKey(
+        header.startsWith("utm-") ? header : "utm_" + header,
       );
-      item.campaign_url = build(row.url, fields, style);
-      item.error = inspect(item.campaign_url).issues.join(", ");
-      if (item.error) item.campaign_url = "";
-    } catch (e) {
-      item.error = (e as Error).message;
+      throw new Error(
+        "Unexpected CSV column " +
+          header +
+          "." +
+          (suggestion
+            ? " Did you mean " + suggestion + "?"
+            : " Use the sample headers."),
+      );
     }
-    return item;
-  });
+  return rows.map(
+    (row) =>
+      Object.fromEntries(headers.map((k, i) => [k, row[i]])) as SourceRow,
+  );
+}
+export function evaluateRow(row: SourceRow, i: number, style: Style) {
+  const item = {
+    row: i + 1,
+    url: row.url,
+    campaign_url: "",
+    error: "",
+    warning: "",
+  };
+  try {
+    const before = audit(row.url);
+    const problems = before.issues.filter((s) => !s.startsWith("Missing "));
+    if (problems.length) throw new Error(problems.join(", "));
+    item.campaign_url = build(row.url, row, style);
+    const after = audit(item.campaign_url);
+    item.warning = [...new Set([...before.warnings, ...after.warnings])].join(
+      ", ",
+    );
+  } catch (e) {
+    item.error = (e as Error).message;
+  }
+  return item;
+}
+export function bulk(raw: string, style: Style) {
+  return parseBatch(raw).map((row, i) => evaluateRow(row, i, style));
 }
 export const csv = (rows: object[]) =>
   Papa.unparse(rows, { escapeFormulae: true });
